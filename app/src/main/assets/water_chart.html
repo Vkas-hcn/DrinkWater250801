@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            background: transparent;
+        }
+
+        #chartContainer {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            padding: 10px;
+        }
+
+        #chartWrapper {
+            flex: 1;
+            position: relative;
+            min-height: 0;
+        }
+
+        canvas {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+        }
+
+        /* 自定义Tooltip样式 */
+        .custom-tooltip {
+            position: absolute;
+            background: #E0FAF8;
+            border-radius: 8px;
+            padding: 8px 12px;
+            pointer-events: none;
+            z-index: 1000;
+            min-width: 20px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        }
+
+        .tooltip-content {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .tooltip-text {
+            color: #3FDCBD;
+            font-size: 10px;
+            font-weight: 500;
+            line-height: 1.2;
+        }
+
+        .tooltip-time {
+            margin-bottom: 2px;
+        }
+
+        .tooltip-amount {
+            margin-bottom: 0;
+        }
+
+        .progress-container {
+            width: 3px;
+            height: 24px;
+            background: #FFFFFF;
+            border-radius: 2px;
+            position: relative;
+            overflow: hidden;
+            margin-left: 8px;
+        }
+
+        .progress-bar {
+            width: 100%;
+            background: #4BCFB4;
+            border-radius: 2px;
+            transition: height 0.3s ease;
+            position: absolute;
+            bottom: 0;
+        }
+    </style>
+</head>
+<body>
+<div id="chartContainer">
+    <div id="chartWrapper">
+        <canvas id="waterChart"></canvas>
+        <div id="customTooltip" class="custom-tooltip" style="display: none;">
+            <div class="tooltip-content">
+                <div class="tooltip-info">
+                    <div class="tooltip-text tooltip-time" id="tooltipTime"></div>
+                    <div class="tooltip-text tooltip-amount" id="tooltipAmount"></div>
+                </div>
+                <div class="progress-container">
+                    <div class="progress-bar" id="progressBar"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let dailyGoal = 2500; // 默认目标值
+
+    // Android接口，用于接收数据
+    window.setChartData = function(dataPointsJson) {
+        console.log('Received data: ' + dataPointsJson);
+
+        try {
+            const dataPoints = JSON.parse(dataPointsJson);
+            createChart(dataPoints);
+        } catch (e) {
+            console.log('Error parsing data: ' + e.message);
+            createChart([]);
+        }
+    };
+
+    // 设置每日目标的接口
+    window.setDailyGoal = function(goal) {
+        dailyGoal = goal;
+        console.log('Daily goal set to: ' + goal);
+    };
+
+    // 自定义Tooltip处理函数
+    function customTooltipHandler(context) {
+        const tooltip = document.getElementById('customTooltip');
+        const tooltipTime = document.getElementById('tooltipTime');
+        const tooltipAmount = document.getElementById('tooltipAmount');
+        const progressBar = document.getElementById('progressBar');
+
+        if (context.tooltip.opacity === 0) {
+            tooltip.style.display = 'none';
+            return;
+        }
+
+        const dataPoint = context.tooltip.dataPoints[0];
+        const time = dataPoint.label;
+        const amount = dataPoint.parsed.y;
+
+        // 计算进度百分比
+        const progressPercent = Math.min((amount / dailyGoal) * 100, 100);
+
+        // 更新tooltip内容
+        tooltipTime.textContent = time;
+        tooltipAmount.textContent = amount + 'ml';
+        progressBar.style.height = progressPercent + '%';
+
+        // 获取canvas位置
+        const canvas = context.chart.canvas;
+        const canvasRect = canvas.getBoundingClientRect();
+
+        // 计算tooltip位置
+        const tooltipWidth = 120;
+        const tooltipHeight = 40;
+        let left = canvasRect.left + context.tooltip.caretX - tooltipWidth / 2;
+        let top = canvasRect.top + context.tooltip.caretY - tooltipHeight - 10;
+
+        // 边界检查
+        if (left < 0) left = 5;
+        if (left + tooltipWidth > window.innerWidth) {
+            left = window.innerWidth - tooltipWidth - 5;
+        }
+        if (top < 0) top = canvasRect.top + context.tooltip.caretY + 10;
+
+        // 设置tooltip位置和显示
+        tooltip.style.left = left + 'px';
+        tooltip.style.top = top + 'px';
+        tooltip.style.display = 'block';
+    }
+
+    function createChart(dataPoints) {
+        console.log('Creating chart with ' + dataPoints.length + ' data points');
+
+        const canvas = document.getElementById('waterChart');
+        const ctx = canvas.getContext('2d');
+
+        // 销毁现有图表（如果存在）
+        if (window.myChart) {
+            window.myChart.destroy();
+        }
+
+        // 设置canvas尺寸以匹配容器
+        const container = document.getElementById('chartWrapper');
+        const rect = container.getBoundingClientRect();
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+
+        window.myChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                datasets: [{
+                    label: 'Water intake per time',
+                    data: dataPoints,
+                    borderColor: '#FFCB0D',
+                    backgroundColor: 'rgba(75, 207, 180, 0.1)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.4,
+                    pointBackgroundColor: '#FFF9E1',
+                    pointBorderColor: '#FFCB0F',
+                    pointBorderWidth: 2,
+                    pointRadius: 4,
+                    pointHoverRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: {
+                    duration: 800,
+                    easing: 'easeInOutCubic'
+                },
+                layout: {
+                    padding: {
+                        top: 10,
+                        right: 10,
+                        bottom: 10,
+                        left: 10
+                    }
+                },
+                plugins: {
+                    legend: {
+                        display: false
+                    },
+                    tooltip: {
+                        enabled: false,
+                        external: customTooltipHandler
+                    }
+                },
+                scales: {
+                    x: {
+                        type: 'category',
+                        title: {
+                            display: false
+                        },
+                        grid: {
+                            color: '#E5E5E5',
+                            drawBorder: false,
+                            lineWidth: 1
+                        },
+                        ticks: {
+                            color: '#666',
+                            font: {
+                                size: 10
+                            },
+                            maxTicksLimit: 6,
+                            padding: 5
+                        }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        title: {
+                            display: false
+                        },
+                        grid: {
+                            color: '#E5E5E5',
+                            drawBorder: false,
+                            lineWidth: 1
+                        },
+                        ticks: {
+                            color: '#666',
+                            font: {
+                                size: 10
+                            },
+                            padding: 5,
+                            callback: function(value) {
+                                return value + 'ml';
+                            }
+                        }
+                    }
+                },
+                interaction: {
+                    intersect: false,
+                    mode: 'index'
+                }
+            }
+        });
+
+        console.log('Chart created successfully');
+    }
+
+    // 窗口大小改变时重新调整图表
+    window.addEventListener('resize', function() {
+        if (window.myChart) {
+            window.myChart.resize();
+        }
+    });
+
+    // 页面加载完成后的初始化
+    document.addEventListener('DOMContentLoaded', function() {
+        console.log('DOM loaded, waiting for data...');
+
+        // 如果5秒后还没有接收到数据，显示测试数据
+        setTimeout(function() {
+            if (!window.myChart) {
+                console.log('No data received, creating test chart');
+                const testData = [
+                    { x: '08:00', y: 250 },
+                    { x: '10:00', y: 300 },
+                    { x: '12:00', y: 400 },
+                    { x: '14:00', y: 250 },
+                    { x: '16:00', y: 500 },
+                    { x: '18:00', y: 350 }
+                ];
+                createChart(testData);
+            }
+        }, 500);
+    });
+</script>
+</body>
+</html>
